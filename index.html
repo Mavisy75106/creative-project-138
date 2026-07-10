@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>GPT-5.6 Ultra Orchestrator — Parallel Agent Workstream Visualizer</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a0f;color:#c8c8d8;font-family:'Courier New',monospace;overflow:hidden;height:100vh;width:100vw;display:flex;flex-direction:column}
+#header{display:flex;align-items:center;justify-content:space-between;padding:8px 16px;background:#0d0d14;border-bottom:1px solid #1a1a2e;flex-shrink:0;z-index:10}
+#header h1{font-size:14px;font-weight:bold;background:linear-gradient(90deg,#00d4ff,#7b2ff7);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+#hud{font-size:10px;color:#666;display:flex;gap:12px}
+#hud span{display:flex;align-items:center;gap:3px}
+.hud-dot{width:6px;height:6px;border-radius:50%;display:inline-block}
+#tabs{display:flex;gap:4px;padding:6px 16px;background:#0a0a12;border-bottom:1px solid #1a1a2e;flex-shrink:0}
+.tab{padding:5px 14px;border:1px solid #222;border-radius:4px;background:transparent;color:#888;font-family:inherit;font-size:10px;cursor:pointer;transition:all .2s}
+.tab.active{background:#7b2ff7;border-color:#7b2ff7;color:#fff;box-shadow:0 0 12px #7b2ff766}
+.tab:hover{color:#fff;border-color:#7b2ff7}
+#canvas-wrap{flex:1;position:relative;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+#log{position:absolute;bottom:8px;left:8px;right:8px;max-height:60px;overflow-y:auto;background:#0d0d14dd;border:1px solid #1a1a2e;border-radius:4px;padding:4px 8px;font-size:9px;color:#555;backdrop-filter:blur(8px);z-index:5}
+#log div{padding:1px 0;border-bottom:1px solid #11111833}
+#controls{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:4px;z-index:10}
+.ctrl-btn{padding:4px 10px;border:1px solid #333;border-radius:3px;background:#0d0d14ee;color:#999;font-family:inherit;font-size:9px;cursor:pointer;backdrop-filter:blur(8px)}
+.ctrl-btn:hover{border-color:#00d4ff;color:#00d4ff}
+.ctrl-btn.active{border-color:#00d4ff;color:#00d4ff;box-shadow:0 0 8px #00d4ff44}
+#info{position:absolute;top:8px;left:8px;background:#0d0d14aa;padding:6px 10px;border-radius:4px;font-size:9px;color:#777;border:1px solid #1a1a2e;backdrop-filter:blur(8px);z-index:10;max-width:200px}
+#info b{color:#00d4ff}
+</style>
+</head>
+<body>
+<div id="header">
+<h1>⚡ GPT-5.6 ULTRA ORCHESTRATOR</h1>
+<div id="hud">
+<span><i class="hud-dot" style="background:#00d4ff"></i> <span id="fps">60</span> FPS</span>
+<span><i class="hud-dot" style="background:#7b2ff7"></i> <span id="tokens">0</span> tokens</span>
+<span><i class="hud-dot" style="background:#ff6b6b"></i> <span id="agents">0</span> agents</span>
+</div>
+</div>
+<div id="tabs">
+<button class="tab active" data-mode="workstream">◉ Workstream</button>
+<button class="tab" data-mode="benchmark">◉ Benchmark Arena</button>
+<button class="tab" data-mode="tokenfactory">◉ Token Factory</button>
+<button class="tab" data-mode="multimodal">◉ Multi-Modal Hub</button>
+</div>
+<div id="canvas-wrap"><canvas id="c"></canvas>
+<div id="info"><b>Mode:</b> <span id="mode-label">Workstream</span></div>
+<div id="controls"><button class="ctrl-btn" id="btn-speed">Speed: 1x</button><button class="ctrl-btn" id="btn-trace">Trace On</button><button class="ctrl-btn" id="btn-pause">Pause</button></div>
+<div id="log"></div></div>
+<script>
+const C=document.getElementById('c'),X=C.getContext('2d');
+let W,H,dpr=window.devicePixelRatio||1;
+function resize(){W=C.width=C.offsetWidth*dpr;H=C.height=C.offsetHeight*dpr;X.scale(dpr,dpr)}
+resize();window.addEventListener('resize',resize);
+const MODES=['workstream','benchmark','tokenfactory','multimodal'];
+let curMode=0,spdMul=1,traceOn=true,paused=false,tick=0;
+const agents=[
+{name:'Coder',color:'#00d4ff',icon:'⟨/⟩',domains:['Python','Rust','JS']},
+{name:'Cyber',color:'#ff6b6b',icon:'⟐',domains:['Nmap','Burp','MITRE']},
+{name:'Science',color:'#ffd93d',icon:'⊕',domains:['Physics','Bio','Chem']},
+{name:'Design',color:'#6bff9a',icon:'◉',domains:['UI/UX','3D','Motion']}
+];
+const domains=['Coding','CyberSec','Math','Physics','Chemistry','Bio','Design','Research','Translation'];
+const benchData={
+'GPT-5.6 Sol':domains.map(()=>Math.floor(Math.random()*15)+85),
+'Claude Fable 5':domains.map(()=>Math.floor(Math.random()*20)+72),
+'Gemini Ultra':domains.map(()=>Math.floor(Math.random()*18)+68),
+'GPT-5.5':domains.map(()=>Math.floor(Math.random()*25)+55)
+};
+class Particle{constructor(x,y,vx,vy,col,sz){this.x=x;this.y=y;this.vx=vx;this.vy=vy;this.col=col;this.sz=sz;this.life=1;this.trail=[]}update(dt){this.trail.push({x:this.x,y:this.y});if(this.trail.length>8)this.trail.shift();this.x+=this.vx*dt;this.y+=this.vy*dt;this.life-=dt*0.0005;return this.life>0}draw(){if(this.trail.length>1){X.beginPath();X.moveTo(this.trail[0].x,this.trail[0].y);for(let i=1;i<this.trail.length;i++)X.lineTo(this.trail[i].x,this.trail[i].y);X.strokeStyle=this.col+'44';X.lineWidth=1;X.stroke()}X.beginPath();X.arc(this.x,this.y,this.sz,0,Math.PI*2);X.fillStyle=this.col;X.shadowBlur=8;X.shadowColor=this.col;X.fill();X.shadowBlur=0}}
+let particles=[];
+class AgentNode{constructor(x,y,agent){this.x=x;this.y=y;this.agent=agent;this.tx=x;this.ty=y;this.size=24;this.pulse=0}draw(){const a=this.agent;X.beginPath();X.arc(this.x,this.y,this.size,0,Math.PI*2);X.fillStyle='#0d0d14';X.strokeStyle=a.color;X.lineWidth=2;X.shadowBlur=12;X.shadowColor=a.color;X.stroke();X.shadowBlur=0;X.font=`${this.size*0.8}px monospace`;X.textAlign='center';X.textBaseline='middle';X.fillStyle=a.color;X.fillText(a.icon,this.x,this.y-4);X.font='9px monospace';X.fillStyle='#aaa';X.fillText(a.name,this.x,this.y+this.size+12);this.pulse+=0.05;const r=this.size+4+Math.sin(this.pulse)*3;X.beginPath();X.arc(this.x,this.y,r,0,Math.PI*2);X.strokeStyle=a.color+'22';X.lineWidth=1;X.stroke()}}
+let nodes=[];
+function initNodes(){nodes=[];const cx=W/2/dpr,cy=H/2/dpr;agents.forEach((a,i)=>{const ang=(i/agents.length)*Math.PI*2-Math.PI/2;nodes.push(new AgentNode(cx+Math.cos(ang)*100,cy+Math.sin(ang)*100,a))})}
+initNodes();window.addEventListener('resize',()=>{setTimeout(initNodes,100)});
+// Seeded PRNG
+let seed=42;function rng(){seed=(seed*16807)%2147483647;return(seed-1)/2147483646}
+const logEl=document.getElementById('log'),msgs=[];
+function addLog(m){msgs.unshift(m);if(msgs.length>50)msgs.pop();logEl.innerHTML=msgs.join('<br>')}
+addLog('Ultra Orchestrator initialized');addLog('4 agent streams ready');
+let totalTokens=0,agentCount=0;
+document.querySelectorAll('.tab').forEach((t,i)=>{t.onclick=()=>{document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));t.classList.add('active');curMode=i;particles=[];nodes=[];addLog('Switched to '+MODES[i])};t.ontouchstart=()=>{document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));t.classList.add('active');curMode=i;particles=[];nodes=[];addLog('Switched to '+MODES[i])}});
+let swipeX=0;C.addEventListener('touchstart',e=>{swipeX=e.touches[0].clientX},{passive:true});
+C.addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-swipeX;if(Math.abs(dx)>40){curMode=(curMode+(dx>0?1:3)%4;document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));document.querySelectorAll('.tab')[curMode].classList.add('active');particles=[];addLog('Mode: '+MODES[curMode])}},{passive:true});
+document.getElementById('btn-speed').onclick=()=>{spdMul=spdMul>=4?1:spdMul*2;document.getElementById('btn-speed').textContent='Speed: '+spdMul+'x'};
+document.getElementById('btn-trace').onclick=()=>{traceOn=!traceOn;document.getElementById('btn-trace').textContent='Trace '+((traceOn?'On':'Off'));addLog('Trace: '+traceOn)};
+document.getElementById('btn-pause').onclick=()=>{paused=!paused;document.getElementById('btn-pause').textContent=paused?'Resume':'Pause'};
+let lastTime=performance.now();
+function drawGrid(){X.strokeStyle='#111118';X.lineWidth=0.5;const gs=40;for(let x=0;x<W/dpr;x+=gs){X.beginPath();X.moveTo(x,0);X.lineTo(x,H/dpr);X.stroke()}for(let y=0;y<H/dpr;y+=gs){X.beginPath();X.moveTo(0,y);X.lineTo(W/dpr,y);X.stroke()}}
+function drawWorkstream(dt){const cx=W/2/dpr,cy=H/2/dpr;drawGrid();
+// Central hub
+X.beginPath();X.arc(cx,cy,30,0,Math.PI*2);X.fillStyle='#0d0d14';X.strokeStyle='#7b2ff7';X.lineWidth=3;X.shadowBlur=20;X.shadowColor='#7b2ff7';X.stroke();X.shadowBlur=0;X.font='bold 16px monospace';X.textAlign='center';X.textBaseline='middle';X.fillStyle='#fff';X.fillText('ULTRA',cx,cy);
+agents.forEach((a,i)=>{const ang=(i/agents.length)*Math.PI*2-Math.PI/2;const ax=cx+Math.cos(ang)*150,ay=cy+Math.sin(ang)*150;
+X.beginPath();X.moveTo(cx+Math.cos(ang)*35,cy+Math.sin(ang)*35);
+for(let t=0;t<=1;t+=0.02){const px=cx+Math.cos(ang)*35+(ax-cx-Math.cos(ang)*35)*t+Math.sin(t*10+tick*0.05)*15;const py=cy+Math.sin(ang)*35+(ay-cy+Math.sin(ang)*35)*t+Math.cos(t*8+tick*0.03)*15;X.lineTo(px,py)}
+X.strokeStyle=a.color+'33';X.lineWidth=2;X.stroke();
+for(let j=0;j<3;j++){const pt=(tick*0.002*spdMul+j*0.33)%1;const px=cx+(ax-cx)*pt+Math.sin(pt*10+tick*0.05)*15;const py=cy+(ay-cy)*pt+Math.cos(pt*8+tick*0.03)*15;X.beginPath();X.arc(px,py,3,0,Math.PI*2);X.fillStyle=a.color;X.shadowBlur=6;X.shadowColor=a.color;X.fill();X.shadowBlur=0;
+if(rng()<0.01){particles.push(new Particle(px,py,(rng()-0.5)*2,(rng()-0.5)*2,a.color,2))}}
+X.font='9px monospace';X.fillStyle=a.color;X.textAlign='center';X.fillText(a.domains.join(' • '),ax,ay+35);
+// Domain badges
+a.domains.forEach((d,di)=>{X.fillStyle=a.color+'88';X.font='8px monospace';X.textAlign='left';X.fillText(d,ax+30+di*50,ay-15-di*12)});
+// Status pulse
+X.fillStyle=a.color+'44';X.font='8px monospace';X.textAlign='center';X.fillText('▶ ACTIVE',ax,ay+50)});
+// Convergence particles
+agents.forEach((a,i)=>{for(let j=0;j<5;j++){const pt=(tick*0.001*spdMul+j*0.2)%1;const ang=(i/agents.length)*Math.PI*2-Math.PI/2;const px=cx+(cx+Math.cos(ang)*150-cx)*(1-pt);const py=cy+(cy+Math.sin(ang)*150-cy)*(1-pt);X.beginPath();X.arc(px,py,2,0,Math.PI*2);X.fillStyle=a.color+'66';X.fill()}});
+document.getElementById('agents').textContent=Math.floor(agents.length*(1+tick*0.0001*spdMul))}
+function drawBenchmark(dt){drawGrid();
+const labels=Object.keys(benchData);const maxH=H/dpr-120;
+X.font='10px monospace';X.textAlign='center';X.fillStyle='#fff';X.fillText('AGENTS\' LAST EXAM — Domain Scores (0-100)',W/2/dpr,20);
+labels.forEach((name,ni)=>{const data=benchData[name];const col=benchData===benchData[name]?['#7b2ff7','#00d4ff','#ffd93d','#ff6b6b'][ni]:'#555';const yOff=ni*100;
+X.fillStyle='#888';X.font='9px monospace';X.textAlign='right';X.fillText(name,W/2/dpr-160,yOff+30);
+const barW=280;data.forEach((v,di)=>{const bw=(v/100)*barW;const bx=W/2/dpr-140+di*10;X.fillStyle=col+'cc';X.fillRect(bx,yOff+10,bw,16);
+X.fillStyle='#fff';X.font='7px monospace';X.textAlign='left';X.fillText(String(v),bx+bw+3,yOff+22)})})}
+function drawTokenFactory(dt){drawGrid();
+X.font='10px monospace';X.textAlign='center';X.fillStyle='#fff';X.fillText('TOKEN EFFICIENCY — Tokens Per Task',W/2/dpr,20);
+const models=[{name:'GPT-5.6 Sol',tokens:1420,color:'#7b2ff7'},{name:'GPT-5.5',tokens:2840,color:'#00d4ff'},{name:'Claude Fable 5',tokens:3100,color:'#ffd93d'},{name:'Gemini Ultra',tokens:2950,color:'#ff6b6b'}];
+const maxT=4000;const cx=W/2/dpr;
+models.forEach((m,mi)=>{const h=(m.tokens/maxT)*(H/dpr-100);const y=H/dpr-60-h;const x=20+mi*(W/dpr-40)/4;
+X.fillStyle=m.color+'22';X.fillRect(x+5,y,W/dpr/4-10,h);
+X.fillStyle=m.color;X.fillRect(x+5,y,W/dpr/4-10,h);
+X.fillStyle='#fff';X.font='9px monospace';X.textAlign='center';X.fillText(m.name,x+W/dpr/8-5,y-8);
+X.fillText(m.tokens.toLocaleString()+' tok',x+W/dpr/8-5,y-20);
+// Animated particles on bar
+for(let j=0;j<3;j++){const pt=(tick*0.003*spdMul+j*0.33)%1;const py=y+h*pt;X.beginPath();X.arc(x+W/dpr/8-5,py,2,0,Math.PI*2);X.fillStyle=m.color;X.shadowBlur=4;X.shadowColor=m.color;X.fill();X.shadowBlur=0}});
+// Efficiency ratio
+const ratio=(m.tokens/models[0].tokens).toFixed(1);
+X.fillStyle=m.tokens<=models[0].tokens?'#0f0':'#f88';X.font='11px monospace';X.fillText('×'+ratio,ratio+'x',x+W/dpr/8-5,y+h+15)})
+totalTokens+=Math.floor(rng()*100*spdMul);document.getElementById('tokens').textContent=totalTokens.toLocaleString();
+// Cost calculator
+X.fillStyle='#333';X.fillRect(W/2/dpr-80,H/dpr-30,160,24);
+X.fillStyle='#0f0';X.font='9px monospace';X.textAlign='center';X.fillText('Est. Cost: $'+(totalTokens*0.00001).toFixed(4),W/2/dpr,H/dpr-15)}
+function drawMultimodal(dt){drawGrid();
+const cx=W/2/dpr,cy=H/2/dpr;
+X.font='10px monospace';X.textAlign='center';X.fillStyle='#fff';X.fillText('UNIFIED CAPABILITY HUB — One Model, All Domains',cx,20);
+// Central model node
+X.beginPath();X.arc(cx,cy,40,0,Math.PI*2);X.fillStyle='#0d0d14';X.strokeStyle='#fff';X.lineWidth=3;X.shadowBlur=15;X.shadowColor='#fff';X.stroke();X.shadowBlur=0;
+X.font='bold 11px monospace';X.fillStyle='#fff';X.fillText('GPT-5.6',cx,cy-5);X.fillText('ULTRA',cx,cy+10);
+// Domain orbit
+agents.forEach((a,i)=>{const ang=(tick*0.0005*spdMul)+(i/agents.length)*Math.PI*2;const orbitR=130;const ox=cx+Math.cos(ang)*orbitR;const oy=cy+Math.sin(ang)*orbitR;
+// Connection line
+X.beginPath();X.moveTo(cx,cy);X.lineTo(ox,oy);X.strokeStyle=a.color+'22';X.lineWidth=1;X.stroke();
+// Orbit trail
+X.beginPath();X.arc(cx,cy,orbitR,ang-0.2,ang);X.strokeStyle=a.color+'44';X.lineWidth=3;X.stroke();
+// Agent node
+X.beginPath();X.arc(ox,oy,20,0,Math.PI*2);X.fillStyle=a.color;X.shadowBlur=10;X.shadowColor=a.color;X.fill();X.shadowBlur=0;
+X.font='14px monospace';X.fillStyle='#fff';X.textAlign='center';X.textBaseline='middle';X.fillText(a.icon,ox,oy);
+X.font='8px monospace';X.fillStyle=a.color;X.fillText(a.name,ox,oy+32);
+// Capability sub-nodes
+a.domains.forEach((d,di)=>{const da=ang+(di-1)*0.25;const dr=orbitR+35+di*15;const sx=cx+Math.cos(da)*dr;const sy=cy+Math.sin(da)*dr;X.beginPath();X.arc(sx,sy,8,0,Math.PI*2);X.fillStyle=a.color+'44';X.strokeStyle=a.color+'66';X.lineWidth=1;X.stroke();
+X.font='7px monospace';X.fillStyle='#aaa';X.textAlign='center';X.fillText(d.substring(0,6),sx,sy+1);
+// Particle flowing from center to domain
+const pt=(tick*0.002*spdMul+di*0.33+i*0.1)%1;
+const fpx=cx+(ox-cx)*pt;const fpy=cy+(oy-cy)*pt;
+X.beginPath();X.arc(fpx,fpy,1.5,0,Math.PI*2);X.fillStyle=a.color;X.fill()})});
+// Unified model claim
+X.fillStyle='#7b2ff7';X.font='9px monospace';X.textAlign='center';X.fillText('1 model → 4 domains → 12 capabilities → ∞ tasks',cx,H/dpr-30)}
+function updateParticles(dt){particles=particles.filter(p=>p.update(dt*spdMul))}
+function renderParticles(dt){particles.forEach(p=>{X.beginPath();X.arc(p.x*p.scale||p.x,p.y*p.scale||p.y,p.sz,0,Math.PI*2);X.fillStyle=p.col;X.shadowBlur=4;X.shadowColor=p.col;X.fill();X.shadowBlur=0})}
+function loop(now){const dt=now-lastTime;lastTime=now;if(!paused){tick+=dt*spdMul;
+X.clearRect(0,0,W/dpr,H/dpr);
+switch(curMode){case 0:drawWorkstream(dt);break;case 1:drawBenchmark(dt);break;case 2:drawTokenFactory(dt);break;case 3:drawMultimodal(dt);break}
+updateParticles(dt*spdMul);renderParticles(dt*spdMul);
+// FPS counter
+document.getElementById('fps').textContent=Math.round(1000/Math.max(dt,1));
+// Random events
+if(rng()<0.002)addLog('Agent '+agents[Math.floor(rng()*agents.length)].name+' processing task #'+Math.floor(rng()*9999));
+if(rng()<0.005)addLog('Token stream: '+Math.floor(rng()*500)+'.')};requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+addLog('System ready. Select a mode above.');
+</script>
+</body>
+</html>
